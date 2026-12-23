@@ -55,7 +55,7 @@ pub fn close() {
     });
 }
 
-/// The ring of formats, centred on the mouse.
+/// The ring of formats, positioned directly above the selected item / cursor on the current monitor.
 pub fn wheel(paths: Vec<String>, scale: f32) {
     close();
     let Ok(window) = Wheel::new() else { return };
@@ -90,11 +90,15 @@ pub fn wheel(paths: Vec<String>, scale: f32) {
     let _ = window.show();
     let size = (280.0 * scale) as i32;
     let (x, y) = apps::cursor();
+    let (m_left, m_top, m_width, m_height, _) = win::monitor_at((x, y));
+
+    // Place the wheel directly above the selected item/cursor
+    let gap = (12.0 * scale) as i32;
+    let px = (x - size / 2).clamp(m_left, (m_left + m_width - size).max(m_left));
+    let py = (y - size - gap).clamp(m_top, (m_top + m_height - size).max(m_top));
+
     window.window().set_size(PhysicalSize::new(size as u32, size as u32));
-    window.window().set_position(PhysicalPosition::new(
-        (x - size / 2).clamp(0, (win::screen().0 - size).max(0)),
-        (y - size / 2).clamp(0, (apps::screen_height() - size).max(0)),
-    ));
+    window.window().set_position(PhysicalPosition::new(px, py));
     system::set_showing(true);
     // Where the ring really is, for drops
     let at = window.window().position();
@@ -135,8 +139,13 @@ pub fn show(path: String, pixels: Pixels, scale: f32) {
     let _ = window.show();
     // The scale comes from the bar: a new window doesn't know its own yet
     let (w, h) = ((760.0 * scale) as i32, (540.0 * scale) as i32);
+    let (cx, cy) = apps::cursor();
+    let (m_left, m_top, m_width, m_height, _) = win::monitor_at((cx, cy));
     window.window().set_size(PhysicalSize::new(w as u32, h as u32));
-    window.window().set_position(PhysicalPosition::new((win::screen().0 - w) / 2, (apps::screen_height() - h) / 2));
+    window.window().set_position(PhysicalPosition::new(
+        m_left + (m_width - w) / 2,
+        m_top + (m_height - h) / 2,
+    ));
     win::key(0xE8); // unused key: lets Windows allow us to take focus
     apps::focus(system::find("Preview"));
     system::set_showing(true);

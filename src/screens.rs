@@ -14,7 +14,6 @@ pub fn setup(main_island: &Island, main_dock: &Dock) -> impl Fn() -> bool + 'sta
 
     let mut dock_positions: Vec<Option<(i32, i32, i32, i32)>> = Vec::new();
     let mut island_positions: Vec<Option<(i32, i32, i32, i32)>> = Vec::new();
-    let mut covered_state = false;
 
     let timer = Timer::default();
     timer.start(TimerMode::Repeated, Duration::from_millis(16), move || {
@@ -138,10 +137,6 @@ pub fn setup(main_island: &Island, main_dock: &Dock) -> impl Fn() -> bool + 'sta
             island_positions.push(None);
         }
 
-        if let Some((_, is_covered)) = apps::foreground() {
-            covered_state = is_covered.unwrap_or(covered_state);
-        }
-
         let (cx, cy) = apps::cursor();
         let mut mixer_open = false;
 
@@ -149,8 +144,7 @@ pub fn setup(main_island: &Island, main_dock: &Dock) -> impl Fn() -> bool + 'sta
             list.iter().zip(monitors.iter()).enumerate()
         {
             let m = win::monitor_at(point);
-            let (left, top, screen, full_height) = (m.0, m.1, m.2, m.3);
-            let work_bottom = top + full_height;
+            let (left, top, screen, full_height, work_bottom) = m;
 
             desktop::keep_everywhere(i_name);
             desktop::keep_everywhere(d_name);
@@ -189,6 +183,9 @@ pub fn setup(main_island: &Island, main_dock: &Dock) -> impl Fn() -> bool + 'sta
             let (x, y) = (cx - left, cy - top);
             let on_this_screen = x >= 0 && x <= screen && y >= 0 && y <= full_height;
 
+            // Check THIS specific monitor independently so Monitor 2 hides instantly when covered
+            let covered_here = apps::covered(point);
+
             // Anchor secondary dock at the bottom and animate smoothly via `set_shown`
             let count = md.get_apps().row_count();
             let tall = px(76.0);
@@ -197,7 +194,7 @@ pub fn setup(main_island: &Island, main_dock: &Dock) -> impl Fn() -> bool + 'sta
             let over_dock = on_this_screen
                 && x >= (screen - width) / 2
                 && x <= (screen + width) / 2;
-            let dock_up = !covered_state
+            let dock_up = !covered_here
                 || (over_dock && (cy >= top + full_height - 6 || (dock.get_shown() && cy >= dock_y)));
 
             dock.set_shown(dock_up);
@@ -212,7 +209,7 @@ pub fn setup(main_island: &Island, main_dock: &Dock) -> impl Fn() -> bool + 'sta
             // Secondary island hover & smooth open/close
             let is_hidden = island.get_hidden();
             let at_top = on_this_screen && (x - screen / 2).abs() <= px(520.0) / 2 && y <= 8;
-            let shown = if is_hidden || covered_state {
+            let shown = if is_hidden || covered_here {
                 island.get_open() || at_top
             } else {
                 true

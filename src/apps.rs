@@ -95,29 +95,72 @@ pub fn screen_height() -> i32 {
     unsafe { GetSystemMetrics(SM_CYSCREEN) }
 }
 
-/// Is the active window maximized or fullscreen on the monitor holding this point?
+struct CoverCheck {
+    monitor: windows_sys::Win32::Graphics::Gdi::HMONITOR,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+    found: bool,
+}
+
+unsafe extern "system" fn check_covered(window: HWND, data: LPARAM) -> BOOL {
+    use windows_sys::Win32::Graphics::Gdi::*;
+    let state = &mut *(data as *mut CoverCheck);
+    if process_id(window) == std::process::id()
+        || IsWindowVisible(window) == 0
+        || IsIconic(window) != 0
+    {
+        return 1;
+    }
+    let mut cloaked = 0u32;
+    DwmGetWindowAttribute(window, DWMWA_CLOAKED as _, &mut cloaked as *mut _ as _, 4);
+    if cloaked != 0 {
+        return 1;
+    }
+    let tool = GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0;
+    if tool || !GetWindow(window, GW_OWNER).is_null() {
+        return 1;
+    }
+    if MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) != state.monitor {
+        return 1;
+    }
+    let mut class = [0u16; 32];
+    let n = GetClassNameW(window, class.as_mut_ptr(), 32);
+    let class = String::from_utf16_lossy(&class[..n.max(0) as usize]);
+    if class == "Progman" || class == "WorkerW" || class == "Shell_TrayWnd" || class == "Shell_SecondaryTrayWnd" {
+        return 1;
+    }
+    let mut r: RECT = mem::zeroed();
+    GetWindowRect(window, &mut r);
+    let fills_monitor = r.left <= state.left && r.top <= state.top && r.right >= state.right && r.bottom >= state.bottom;
+    if IsZoomed(window) != 0 || fills_monitor {
+        state.found = true;
+        return 0; // stop enumerating early
+    }
+    1
+}
+
+/// Is ANY visible, non-minimized window maximized or fullscreen on the monitor holding this point?
 pub fn covered(point: (i32, i32)) -> bool {
     use windows_sys::Win32::Graphics::Gdi::*;
+    let (left, top, width, height, _) = crate::win::monitor_at(point);
     unsafe {
-        let window = GetForegroundWindow();
         let monitor = MonitorFromPoint(POINT { x: point.0, y: point.1 }, MONITOR_DEFAULTTONEAREST);
-        if process_id(window) == std::process::id() || MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) != monitor {
-            return false;
-        }
-        let mut class = [0u16; 32];
-        let n = GetClassNameW(window, class.as_mut_ptr(), 32);
-        let class = String::from_utf16_lossy(&class[..n.max(0) as usize]);
-        if class == "Progman" || class == "WorkerW" {
-            return false;
-        }
-        let (left, top, width, height, _) = crate::win::monitor_at(point);
-        let mut r: RECT = mem::zeroed();
-        GetWindowRect(window, &mut r);
-        IsZoomed(window) != 0 || (r.left <= left && r.top <= top && r.right >= left + width && r.bottom >= top + height)
+        let mut state = CoverCheck {
+            monitor,
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+            found: false,
+        };
+        EnumWindows(Some(check_covered), &mut state as *mut _ as LPARAM);
+        state.found
     }
 }
 
-/// Title of the active window, and whether it covers the main monitor. None if it's ours.
+/// Title of the active window, and whether ANY app covers the main monitor. None if it's ours.
 pub fn foreground() -> Option<(String, Option<bool>)> {
     if process_id(unsafe { GetForegroundWindow() }) == std::process::id() {
         return None;
