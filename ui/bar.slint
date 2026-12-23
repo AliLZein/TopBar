@@ -480,107 +480,106 @@ export component Island inherits Window {
         background: root.back;
         border-width: 1px;
         border-color: root.fore.with-alpha(0.12);
-        animate width, height, border-radius { duration: 380ms; easing: cubic-bezier(0.2, 0.9, 0.3, 1.12); }
+        animate width, height, border-radius { duration: 240ms; easing: ease-out; }
     }
-        Rectangle {
-            x: (parent.width - self.width) / 2; y: 0px;
-            visible: !root.open && panel.height < 70px;
-            width: 520px; height: 38px;
-            TouchArea { clicked => { root.open = true; } }
-            Text { x: 18px; width: 70px; text: root.time; color: root.fore; font-size: 13px; font-weight: 700; vertical-alignment: center; }
-            for code[i] in ["\u{e892}", "\u{e768}", "\u{e893}"]: Chip { x: 92px + i * 30px; y: 4px; width: 28px; icon: code; ink: root.fore; glow: root.accent; clicked => { root.media(6 + i); } }
-            Text { x: 190px; width: 160px; text: root.song == "" ? "Nothing playing" : root.song; color: root.fore; font-size: 12px; overflow: elide; vertical-alignment: center; }
-            Chip { x: 362px; y: 4px; width: 32px; icon: "\u{e701}"; ink: root.fore; glow: root.accent; clicked => { root.open = true; root.select(1); } }
-            Chip { x: 398px; y: 4px; width: 32px; icon: "\u{e767}"; ink: root.fore; glow: root.accent; clicked => { root.open = true; root.select(5); } }
-            Text { x: 436px; y: 0px; width: 26px; height: 38px; text: root.battery-icon; font-family: "Segoe Fluent Icons"; font-size: 18px; color: root.charging ? #46d369 : root.fore; horizontal-alignment: center; vertical-alignment: center; }
-            Text { x: 466px; y: 0px; width: 42px; height: 38px; text: root.battery; color: root.fore; font-size: 12px; vertical-alignment: center; }
+    Rectangle {
+        x: (parent.width - self.width) / 2; y: 0px;
+        visible: panel.height < 70px;
+        width: 520px; height: 38px;
+        TouchArea { clicked => { root.open = true; } }
+        Text { x: 18px; width: 70px; text: root.time; color: root.fore; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+        for code[i] in ["\u{e892}", "\u{e768}", "\u{e893}"]: Chip { x: 92px + i * 30px; y: 4px; width: 28px; icon: code; ink: root.fore; glow: root.accent; clicked => { root.media(6 + i); } }
+        Text { x: 190px; width: 160px; text: root.song == "" ? "Nothing playing" : root.song; color: root.fore; font-size: 12px; overflow: elide; vertical-alignment: center; }
+        Chip { x: 362px; y: 4px; width: 32px; icon: "\u{e701}"; ink: root.fore; glow: root.accent; clicked => { root.open = true; root.select(1); } }
+        Chip { x: 398px; y: 4px; width: 32px; icon: "\u{e767}"; ink: root.fore; glow: root.accent; clicked => { root.open = true; root.select(5); } }
+        Text { x: 436px; y: 0px; width: 26px; height: 38px; text: root.battery-icon; font-family: "Segoe Fluent Icons"; font-size: 18px; color: root.charging ? #46d369 : root.fore; horizontal-alignment: center; vertical-alignment: center; }
+        Text { x: 466px; y: 0px; width: 42px; height: 38px; text: root.battery; color: root.fore; font-size: 12px; vertical-alignment: center; }
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2; y: 0px; width: 420px; height: root.full;
+        opacity: root.open ? 1 : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: root.open ? 140ms : 80ms; easing: ease-out; }
+        Text { x: 24px; y: 14px; height: 26px; text: root.time; color: root.fore; font-size: 19px; font-weight: 700; vertical-alignment: center; }
+        Chip { x: 326px; y: 12px; width: 32px; icon: "\u{e721}"; ink: root.fore; glow: root.accent; clicked => { root.media(20); } }
+        Chip { x: 366px; y: 12px; width: 32px; icon: "\u{e711}"; ink: root.fore; glow: root.accent; clicked => { root.media(99); } }
+        for name[i] in ["Player", "Wi-Fi", "Bluetooth", "Notes", "Themes", "Sound"]: Chip {
+            x: 20px + i * 64px; y: 52px; width: 60px;
+            label: name; ink: root.fore; glow: root.accent;
+            on: root.view == i;
+            clicked => { root.select(i); }
         }
-        Rectangle {
-            x: (parent.width - self.width) / 2; y: 0px; width: 420px; height: root.full;
-            // Contents fade in once the shape is mostly there, and leave at once
-            opacity: root.open ? 1 : 0;
-            visible: self.opacity > 0;
-            animate opacity { duration: root.open ? 200ms : 70ms; delay: root.open ? 110ms : 0ms; }
-            Text { x: 24px; y: 14px; height: 26px; text: root.time; color: root.fore; font-size: 19px; font-weight: 700; vertical-alignment: center; }
-            Chip { x: 326px; y: 12px; width: 32px; icon: "\u{e721}"; ink: root.fore; glow: root.accent; clicked => { root.media(20); } }
-            Chip { x: 366px; y: 12px; width: 32px; icon: "\u{e711}"; ink: root.fore; glow: root.accent; clicked => { root.media(99); } }
-            for name[i] in ["Player", "Wi-Fi", "Bluetooth", "Notes", "Themes", "Sound"]: Chip {
-                x: 20px + i * 64px; y: 52px; width: 60px;
-                label: name; ink: root.fore; glow: root.accent;
-                on: root.view == i;
-                clicked => { root.select(i); }
-            }
-            if root.view == 0: Rectangle {
-                x: 0px; y: 94px; width: 420px; height: 112px;
-                Text { x: 24px; y: 0px; width: 372px; overflow: elide; color: root.fore; font-size: 15px; font-weight: 700; text: root.song == "" ? "Nothing is playing" : root.song; }
-                Text { x: 24px; y: 22px; width: 372px; overflow: elide; color: root.fore.with-alpha(0.6); font-size: 12px; text: root.artist; }
-                for code[i] in ["\u{e892}", "\u{e768}", "\u{e893}"]: Chip { x: 138px + i * 50px; y: 40px; width: 44px; icon: code; ink: root.fore; glow: root.accent; clicked => { root.media(6 + i); } }
-                Chip { x: 20px; y: 76px; width: 36px; icon: "\u{e767}"; ink: root.fore; glow: root.accent; clicked => { root.media(1); } }
-                Bar-slider { x: 68px; y: 80px; width: 328px; value: root.level; ink: root.fore; glow: root.accent; moved-to(v) => { root.change(v); } }
-            }
-            if root.view == 1 || root.view == 2: Rectangle {
-                x: 0px; y: 94px; width: 420px; height: 262px;
-                Flickable {
-                    x: 12px; width: 396px; height: 220px;
-                    content-height: root.items.length * 48px + 44px;
-                    for item[i] in root.items: Rectangle {
-                        property <bool> chosen: root.picked == item.name;
-                        x: 0px; y: i * 48px + (i > 0 && root.picked == root.items[0].name ? 0px : 0px); width: 396px; height: 46px; border-radius: 8px;
-                        background: chosen || tap.has-hover ? root.fore.with-alpha(0.1) : transparent;
-                        tap := TouchArea { clicked => { root.picked = item.name; } }
-                        Rectangle { x: 0px; y: 10px; width: 3px; height: 26px; background: item.connected ? root.accent : transparent; }
-                        Text { x: 14px; width: 24px; text: root.view == 1 ? "\u{e701}" : "\u{e702}"; font-family: "Segoe Fluent Icons"; font-size: 18px; color: root.fore; vertical-alignment: center; }
-                        if item.secure: Text { x: 30px; y: 24px; text: "\u{e72e}"; font-family: "Segoe Fluent Icons"; font-size: 9px; color: root.fore; }
-                        Text { x: 50px; y: 6px; width: 230px; text: item.name; color: root.fore; font-size: 13px; overflow: elide; }
-                        Text { x: 50px; y: 25px; width: 230px; text: item.detail; color: root.fore.with-alpha(0.6); font-size: 11px; overflow: elide; }
-                        if chosen: Chip {
-                            x: 288px; y: 8px; width: 100px; ink: root.fore; glow: root.accent; on: true;
-                            label: item.connected && root.view == 1 ? "Disconnect" : "Connect";
-                            clicked => { root.act(root.view, item.name, item.connected); }
-                        }
+        if root.view == 0: Rectangle {
+            x: 0px; y: 94px; width: 420px; height: 112px;
+            Text { x: 24px; y: 0px; width: 372px; overflow: elide; color: root.fore; font-size: 15px; font-weight: 700; text: root.song == "" ? "Nothing is playing" : root.song; }
+            Text { x: 24px; y: 22px; width: 372px; overflow: elide; color: root.fore.with-alpha(0.6); font-size: 12px; text: root.artist; }
+            for code[i] in ["\u{e892}", "\u{e768}", "\u{e893}"]: Chip { x: 138px + i * 50px; y: 40px; width: 44px; icon: code; ink: root.fore; glow: root.accent; clicked => { root.media(6 + i); } }
+            Chip { x: 20px; y: 76px; width: 36px; icon: "\u{e767}"; ink: root.fore; glow: root.accent; clicked => { root.media(1); } }
+            Bar-slider { x: 68px; y: 80px; width: 328px; value: root.level; ink: root.fore; glow: root.accent; moved-to(v) => { root.change(v); } }
+        }
+        if root.view == 1 || root.view == 2: Rectangle {
+            x: 0px; y: 94px; width: 420px; height: 262px;
+            Flickable {
+                x: 12px; width: 396px; height: 220px;
+                content-height: root.items.length * 48px + 44px;
+                for item[i] in root.items: Rectangle {
+                    property <bool> chosen: root.picked == item.name;
+                    x: 0px; y: i * 48px + (i > 0 && root.picked == root.items[0].name ? 0px : 0px); width: 396px; height: 46px; border-radius: 8px;
+                    background: chosen || tap.has-hover ? root.fore.with-alpha(0.1) : transparent;
+                    tap := TouchArea { clicked => { root.picked = item.name; } }
+                    Rectangle { x: 0px; y: 10px; width: 3px; height: 26px; background: item.connected ? root.accent : transparent; }
+                    Text { x: 14px; width: 24px; text: root.view == 1 ? "\u{e701}" : "\u{e702}"; font-family: "Segoe Fluent Icons"; font-size: 18px; color: root.fore; vertical-alignment: center; }
+                    if item.secure: Text { x: 30px; y: 24px; text: "\u{e72e}"; font-family: "Segoe Fluent Icons"; font-size: 9px; color: root.fore; }
+                    Text { x: 50px; y: 6px; width: 230px; text: item.name; color: root.fore; font-size: 13px; overflow: elide; }
+                    Text { x: 50px; y: 25px; width: 230px; text: item.detail; color: root.fore.with-alpha(0.6); font-size: 11px; overflow: elide; }
+                    if chosen: Chip {
+                        x: 288px; y: 8px; width: 100px; ink: root.fore; glow: root.accent; on: true;
+                        label: item.connected && root.view == 1 ? "Disconnect" : "Connect";
+                        clicked => { root.act(root.view, item.name, item.connected); }
                     }
                 }
-                Chip { x: 20px; y: 228px; width: 176px; label: "More settings"; ink: root.fore; glow: root.accent; clicked => { root.act(root.view, "", false); } }
-                Chip { x: 204px; y: 228px; width: 58px; label: "On"; ink: root.fore; glow: root.accent; on: root.radio-on; clicked => { root.radio(root.view, true); } }
-                Chip { x: 268px; y: 228px; width: 58px; label: "Off"; ink: root.fore; glow: root.accent; on: !root.radio-on; clicked => { root.radio(root.view, false); } }
-                Chip { x: 334px; y: 228px; width: 66px; icon: "\u{e72c}"; ink: root.fore; glow: root.accent; clicked => { root.select(root.view); } }
             }
-            if root.view == 3: Rectangle {
-                x: 20px; y: 94px; width: 380px; height: 158px; border-radius: 12px; background: root.fore.with-alpha(0.08); clip: true;
-                TextInput {
-                    x: 12px; y: 10px; width: 356px; height: 138px;
-                    text <=> root.notes;
-                    single-line: false; wrap: word-wrap; color: root.fore; font-size: 13px;
-                    edited => { root.noted(self.text); }
-                }
-            }
-            if root.view == 4: Rectangle {
-                x: 0px; y: 94px; width: 420px; height: 350px;
-                for name[i] in root.themes: Chip {
-                    x: 20px + mod(i, 5) * 77px; y: floor(i / 5) * 34px; width: 72px;
-                    label: name; ink: root.fore; glow: root.accent; on: root.chosen == i;
-                    clicked => { root.theme(i); }
-                }
-                for name[i] in ["Background", "Accent", "Words"]: Text { x: 20px; y: 70px + i * 80px; text: name; color: root.fore; font-size: 12px; font-weight: 700; }
-                for value[k] in root.values: Rectangle {
-                    x: 0px; y: 86px + floor(k / 3) * 80px + mod(k, 3) * 20px; width: 420px; height: 22px;
-                    Text { x: 24px; height: 22px; text: mod(k, 3) == 0 ? "R" : mod(k, 3) == 1 ? "G" : "B"; color: root.fore; font-size: 11px; vertical-alignment: center; }
-                    Bar-slider { x: 44px; y: 0px; width: 352px; value: value; ink: root.fore; glow: mod(k, 3) == 0 ? #e5484d : mod(k, 3) == 1 ? #46a758 : #3e8ede; moved-to(v) => { root.tune(k, v); } }
-                }
-                Chip { x: 20px; y: 312px; width: 186px; label: "Save as new theme"; ink: root.fore; glow: root.accent; clicked => { root.keep(); } }
-                Chip { x: 214px; y: 312px; width: 186px; label: "Remove selected"; ink: root.fore; glow: root.accent; clicked => { root.remove(); } }
-            }
-            if root.view == 5: Rectangle {
-                x: 0px; y: 94px; width: 420px; height: parent.height - 94px;
-                Bar-slider { x: 154px; y: 4px; width: 238px; value: root.level; ink: root.fore; glow: root.accent; moved-to(v) => { root.change(v); } }
-                Text { x: 24px; y: 4px; height: 22px; text: "Everything"; color: root.fore; font-size: 12px; vertical-alignment: center; }
-                for app[i] in root.mixes: Rectangle {
-                    x: 0px; y: 34px + i * 30px; width: 420px; height: 30px;
-                    Text { x: 24px; width: 120px; text: app.name; color: root.fore; font-size: 12px; overflow: elide; vertical-alignment: center; }
-                    Bar-slider { x: 154px; y: 4px; width: 238px; value: app.level; ink: root.fore; glow: root.accent; moved-to(v) => { root.mix(i, v); } }
-                }
+            Chip { x: 20px; y: 228px; width: 176px; label: "More settings"; ink: root.fore; glow: root.accent; clicked => { root.act(root.view, "", false); } }
+            Chip { x: 204px; y: 228px; width: 58px; label: "On"; ink: root.fore; glow: root.accent; on: root.radio-on; clicked => { root.radio(root.view, true); } }
+            Chip { x: 268px; y: 228px; width: 58px; label: "Off"; ink: root.fore; glow: root.accent; on: !root.radio-on; clicked => { root.radio(root.view, false); } }
+            Chip { x: 334px; y: 228px; width: 66px; icon: "\u{e72c}"; ink: root.fore; glow: root.accent; clicked => { root.select(root.view); } }
+        }
+        if root.view == 3: Rectangle {
+            x: 20px; y: 94px; width: 380px; height: 158px; border-radius: 12px; background: root.fore.with-alpha(0.08); clip: true;
+            TextInput {
+                x: 12px; y: 10px; width: 356px; height: 138px;
+                text <=> root.notes;
+                single-line: false; wrap: word-wrap; color: root.fore; font-size: 13px;
+                edited => { root.noted(self.text); }
             }
         }
+        if root.view == 4: Rectangle {
+            x: 0px; y: 94px; width: 420px; height: 350px;
+            for name[i] in root.themes: Chip {
+                x: 20px + mod(i, 5) * 77px; y: floor(i / 5) * 34px; width: 72px;
+                label: name; ink: root.fore; glow: root.accent; on: root.chosen == i;
+                clicked => { root.theme(i); }
+            }
+            for name[i] in ["Background", "Accent", "Words"]: Text { x: 20px; y: 70px + i * 80px; text: name; color: root.fore; font-size: 12px; font-weight: 700; }
+            for value[k] in root.values: Rectangle {
+                x: 0px; y: 86px + floor(k / 3) * 80px + mod(k, 3) * 20px; width: 420px; height: 22px;
+                Text { x: 24px; height: 22px; text: mod(k, 3) == 0 ? "R" : mod(k, 3) == 1 ? "G" : "B"; color: root.fore; font-size: 11px; vertical-alignment: center; }
+                Bar-slider { x: 44px; y: 0px; width: 352px; value: value; ink: root.fore; glow: mod(k, 3) == 0 ? #e5484d : mod(k, 3) == 1 ? #46a758 : #3e8ede; moved-to(v) => { root.tune(k, v); } }
+            }
+            Chip { x: 20px; y: 312px; width: 186px; label: "Save as new theme"; ink: root.fore; glow: root.accent; clicked => { root.keep(); } }
+            Chip { x: 214px; y: 312px; width: 186px; label: "Remove selected"; ink: root.fore; glow: root.accent; clicked => { root.remove(); } }
+        }
+        if root.view == 5: Rectangle {
+            x: 0px; y: 94px; width: 420px; height: parent.height - 94px;
+            Bar-slider { x: 154px; y: 4px; width: 238px; value: root.level; ink: root.fore; glow: root.accent; moved-to(v) => { root.change(v); } }
+            Text { x: 24px; y: 4px; height: 22px; text: "Everything"; color: root.fore; font-size: 12px; vertical-alignment: center; }
+            for app[i] in root.mixes: Rectangle {
+                x: 0px; y: 34px + i * 30px; width: 420px; height: 30px;
+                Text { x: 24px; width: 120px; text: app.name; color: root.fore; font-size: 12px; overflow: elide; vertical-alignment: center; }
+                Bar-slider { x: 154px; y: 4px; width: 238px; value: app.level; ink: root.fore; glow: root.accent; moved-to(v) => { root.mix(i, v); } }
+            }
+        }
+    }
 }
 
 export component Preview inherits Window {

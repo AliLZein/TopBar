@@ -1,5 +1,14 @@
 use std::{mem, ptr::null_mut};
-use windows_sys::Win32::{Foundation::RECT, Graphics::Gdi::*, System::Power::*, Globalization::*, UI::Shell::*, UI::Controls::*, UI::Input::KeyboardAndMouse::*, UI::WindowsAndMessaging::*};
+use windows_sys::Win32::{
+    Foundation::RECT,
+    Globalization::*,
+    Graphics::Gdi::*,
+    System::Power::*,
+    UI::Controls::*,
+    UI::Input::KeyboardAndMouse::*,
+    UI::Shell::*,
+    UI::WindowsAndMessaging::*,
+};
 
 /// Screen width, and the bottom of the area above the Windows taskbar.
 pub fn screen() -> (i32, i32) {
@@ -29,9 +38,16 @@ pub fn language() -> String {
         let read = |what| {
             let mut buf = [0u16; 9];
             let n = GetLocaleInfoW(locale, what, buf.as_mut_ptr(), 9);
-            String::from_utf16_lossy(&buf[..(n - 1).max(0) as usize]).to_uppercase()
+            if n <= 1 {
+                return String::new();
+            }
+            String::from_utf16_lossy(&buf[..(n as usize - 1)]).to_uppercase()
         };
-        format!("{} - {}", read(LOCALE_SISO639LANGNAME2), read(LOCALE_SISO3166CTRYNAME))
+        format!(
+            "{} - {}",
+            read(LOCALE_SISO639LANGNAME2),
+            read(LOCALE_SISO3166CTRYNAME)
+        )
     }
 }
 
@@ -69,20 +85,38 @@ pub fn battery() -> String {
     }
 }
 
-/// Reads a program's own 64px icon.
+/// Reads a program's own 64px icon (cached by path).
 pub fn icon(path: &str) -> Option<slint::Image> {
-    let name = wide_path(path);
-    unsafe {
-        let mut handle: HICON = null_mut();
-        PrivateExtractIconsW(name.as_ptr(), 0, 64, 64, &mut handle, null_mut(), 1, 0);
-        pixels(handle, 64)
+    thread_local! {
+        static APP_ICONS: std::cell::RefCell<std::collections::HashMap<String, Option<slint::Image>>> =
+            Default::default();
     }
+    APP_ICONS.with_borrow_mut(|cache| {
+        cache
+            .entry(path.to_string())
+            .or_insert_with(|| {
+                let name = wide_path(path);
+                unsafe {
+                    let mut handle: HICON = null_mut();
+                    PrivateExtractIconsW(name.as_ptr(), 0, 64, 64, &mut handle, null_mut(), 1, 0);
+                    pixels(handle, 64)
+                }
+            })
+            .clone()
+    })
 }
 
 /// The icon Windows shows for a shortcut.
 pub fn file_icon(path: &str) -> Option<slint::Image> {
-    thread_local!(static SEEN: std::cell::RefCell<std::collections::HashMap<String, Option<slint::Image>>> = Default::default());
-    SEEN.with_borrow_mut(|seen| seen.entry(path.to_string()).or_insert_with(|| load_file_icon(path)).clone())
+    thread_local! {
+        static SEEN: std::cell::RefCell<std::collections::HashMap<String, Option<slint::Image>>> =
+            Default::default();
+    }
+    SEEN.with_borrow_mut(|seen| {
+        seen.entry(path.to_string())
+            .or_insert_with(|| load_file_icon(path))
+            .clone()
+    })
 }
 
 fn load_file_icon(path: &str) -> Option<slint::Image> {
@@ -90,7 +124,13 @@ fn load_file_icon(path: &str) -> Option<slint::Image> {
     unsafe {
         let mut info: SHFILEINFOW = mem::zeroed();
         // Taking it from the system image list leaves off the shortcut arrow
-        let list = SHGetFileInfoW(name.as_ptr(), 0, &mut info, mem::size_of::<SHFILEINFOW>() as u32, SHGFI_SYSICONINDEX | SHGFI_LARGEICON);
+        let list = SHGetFileInfoW(
+            name.as_ptr(),
+            0,
+            &mut info,
+            mem::size_of::<SHFILEINFOW>() as u32,
+            SHGFI_SYSICONINDEX | SHGFI_LARGEICON,
+        );
         if list == 0 {
             return None;
         }
@@ -107,7 +147,19 @@ pub fn key(code: u8) {
 
 pub fn open(path: &str) {
     let verb: [u16; 5] = [111, 112, 101, 110, 0]; // "open"
-    unsafe { ShellExecuteW(null_mut(), verb.as_ptr(), path.encode_utf16().chain(Some(0)).collect::<Vec<u16>>().as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+    unsafe {
+        ShellExecuteW(
+            null_mut(),
+            verb.as_ptr(),
+            path.encode_utf16()
+                .chain(Some(0))
+                .collect::<Vec<u16>>()
+                .as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
 }
 
 fn wide_path(path: &str) -> [u16; 260] {
@@ -137,7 +189,15 @@ fn pixels(handle: HICON, SIZE: i32) -> Option<slint::Image> {
         bmi.bmiHeader.biBitCount = 32;
         let mut pixels = vec![0u8; (SIZE * SIZE * 4) as usize];
         let dc = GetDC(null_mut());
-        let lines = GetDIBits(dc, info.hbmColor, 0, SIZE as u32, pixels.as_mut_ptr() as _, &mut bmi, DIB_RGB_COLORS);
+        let lines = GetDIBits(
+            dc,
+            info.hbmColor,
+            0,
+            SIZE as u32,
+            pixels.as_mut_ptr() as _,
+            &mut bmi,
+            DIB_RGB_COLORS,
+        );
         ReleaseDC(null_mut(), dc);
         DeleteObject(info.hbmColor);
         DeleteObject(info.hbmMask);
@@ -152,18 +212,28 @@ fn pixels(handle: HICON, SIZE: i32) -> Option<slint::Image> {
                 p[3] = 255;
             }
         }
-        let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&pixels, SIZE as u32, SIZE as u32);
+        let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+            &pixels,
+            SIZE as u32,
+            SIZE as u32,
+        );
         Some(slint::Image::from_rgba8(buffer))
     }
 }
 
-unsafe extern "system" fn found(monitor: HMONITOR, _: HDC, _: *mut windows_sys::Win32::Foundation::RECT, list: isize) -> i32 {
+unsafe extern "system" fn found(
+    monitor: HMONITOR,
+    _: HDC,
+    _: *mut windows_sys::Win32::Foundation::RECT,
+    list: isize,
+) -> i32 {
     let mut info: MONITORINFO = mem::zeroed();
     info.cbSize = mem::size_of::<MONITORINFO>() as u32;
-    GetMonitorInfoW(monitor, &mut info);
-    let r = info.rcMonitor;
-    if r.left != 0 || r.top != 0 {
-        (*(list as *mut Vec<(i32, i32)>)).push(((r.left + r.right) / 2, (r.top + r.bottom) / 2));
+    if GetMonitorInfoW(monitor, &mut info) != 0 {
+        let r = info.rcMonitor;
+        if r.left != 0 || r.top != 0 {
+            (*(list as *mut Vec<(i32, i32)>)).push(((r.left + r.right) / 2, (r.top + r.bottom) / 2));
+        }
     }
     1
 }
@@ -171,7 +241,14 @@ unsafe extern "system" fn found(monitor: HMONITOR, _: HDC, _: *mut windows_sys::
 /// The centre of every monitor except the main one.
 pub fn other_monitors() -> Vec<(i32, i32)> {
     let mut list: Vec<(i32, i32)> = Vec::new();
-    unsafe { EnumDisplayMonitors(null_mut(), std::ptr::null(), Some(found), &mut list as *mut _ as isize) };
+    unsafe {
+        EnumDisplayMonitors(
+            null_mut(),
+            std::ptr::null(),
+            Some(found),
+            &mut list as *mut _ as isize,
+        )
+    };
     list
 }
 

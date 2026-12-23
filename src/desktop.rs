@@ -1,5 +1,10 @@
 use std::ptr::{null, null_mut};
-use windows_sys::Win32::{Foundation::*, System::Power::*, UI::Input::KeyboardAndMouse::*, UI::WindowsAndMessaging::*};
+use windows_sys::Win32::{
+    Foundation::*,
+    System::Power::*,
+    UI::Input::KeyboardAndMouse::*,
+    UI::WindowsAndMessaging::*,
+};
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
@@ -10,7 +15,11 @@ fn child(parent: HWND, after: HWND, class: &str) -> HWND {
 }
 
 fn icon_list() -> HWND {
-    let mut view = child(unsafe { FindWindowW(wide("Progman").as_ptr(), null()) }, null_mut(), "SHELLDLL_DefView");
+    let mut view = child(
+        unsafe { FindWindowW(wide("Progman").as_ptr(), null()) },
+        null_mut(),
+        "SHELLDLL_DefView",
+    );
     let mut worker = null_mut();
     while view.is_null() {
         worker = child(null_mut(), worker, "WorkerW");
@@ -37,7 +46,15 @@ pub fn shift_icons(top: i32) {
         let mut origin: RECT = std::mem::zeroed();
         GetWindowRect(parent, &mut origin);
         if now.top - origin.top != top {
-            SetWindowPos(list, null_mut(), 0, top, area.right, area.bottom - top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+            SetWindowPos(
+                list,
+                null_mut(),
+                0,
+                top,
+                area.right,
+                area.bottom - top,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+            );
         }
     }
 }
@@ -46,7 +63,16 @@ pub fn shift_icons(top: i32) {
 pub fn keys(codes: &[u16]) {
     unsafe {
         for &k in codes {
-            keybd_event(k as u8, 0, if k == VK_LEFT || k == VK_RIGHT { KEYEVENTF_EXTENDEDKEY } else { 0 }, 0);
+            keybd_event(
+                k as u8,
+                0,
+                if k == VK_LEFT || k == VK_RIGHT {
+                    KEYEVENTF_EXTENDEDKEY
+                } else {
+                    0
+                },
+                0,
+            );
         }
         for &k in codes.iter().rev() {
             keybd_event(k as u8, 0, KEYEVENTF_KEYUP, 0);
@@ -58,20 +84,38 @@ pub fn keys(codes: &[u16]) {
 pub fn keep_everywhere(title: &str) {
     unsafe {
         let window = FindWindowW(null(), wide(title).as_ptr());
+        if window.is_null() {
+            return;
+        }
         let style = GetWindowLongW(window, GWL_EXSTYLE) as u32;
-        if !window.is_null() && style & WS_EX_TOOLWINDOW == 0 {
+        if style & WS_EX_TOOLWINDOW == 0 {
             ShowWindow(window, SW_HIDE);
-            SetWindowLongW(window, GWL_EXSTYLE, ((style | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW) as i32);
+            SetWindowLongW(
+                window,
+                GWL_EXSTYLE,
+                ((style | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW) as i32,
+            );
             ShowWindow(window, SW_SHOWNA);
         }
     }
 }
 
-/// Puts a window above the bar.
+/// Puts a window above the bar without stalling the UI thread.
 pub fn raise(title: &str) {
     unsafe {
         let window = FindWindowW(null(), wide(title).as_ptr());
-        SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        if window.is_null() {
+            return;
+        }
+        SetWindowPos(
+            window,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+        );
     }
 }
 
@@ -95,6 +139,10 @@ pub fn click_through(title: &str, on: bool) {
 }
 
 pub fn keep_awake(on: bool) {
-    let display = if on { ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED } else { 0 };
+    let display = if on {
+        ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED
+    } else {
+        0
+    };
     unsafe { SetThreadExecutionState(ES_CONTINUOUS | display) };
 }

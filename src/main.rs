@@ -1,18 +1,18 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-mod win;
 mod apps;
-mod screens;
-mod panel;
+mod calendar;
+mod desktop;
+mod launcher;
+mod media;
+mod mixer;
 mod notices;
 mod office;
-mod preview;
-mod mixer;
-mod media;
-mod desktop;
+mod panel;
 mod pins;
+mod preview;
+mod screens;
 mod system;
-mod calendar;
-mod launcher;
+mod win;
 use chrono::Local;
 use slint::{ComponentHandle, ModelRc, PhysicalPosition, PhysicalSize, Timer, TimerMode, VecModel};
 use std::{cell::RefCell, collections::HashMap, path::Path, rc::Rc, time::Duration};
@@ -29,8 +29,9 @@ C:\Program Files\Notepad++\notepad++.exe
 C:\Windows\System32\cmd.exe";
 
 fn main() -> Result<(), slint::PlatformError> {
-    // The Skia renderer: a little more memory for much smoother drawing
-    std::env::set_var("SLINT_BACKEND", "winit-skia-opengl");
+    // Route Slint through Direct3D 12 on Windows instead of OpenGL
+    std::env::set_var("WGPU_BACKEND", "dx12");
+    std::env::set_var("SLINT_BACKEND", "winit-femtovg-wgpu");
     apps::watch();
     let user = std::env::var("USERNAME").unwrap_or_else(|_| "User".into());
     let bar = Bar::new()?;
@@ -72,7 +73,9 @@ fn main() -> Result<(), slint::PlatformError> {
     launcher::setup(&launcher);
     let (menu, bar_ref) = (launcher.as_weak(), bar.as_weak());
     bar.on_menu(move || {
-        let (Some(menu), Some(bar)) = (menu.upgrade(), bar_ref.upgrade()) else { return };
+        let (Some(menu), Some(bar)) = (menu.upgrade(), bar_ref.upgrade()) else {
+            return;
+        };
         if menu.window().is_visible() {
             let _ = menu.hide();
             return;
@@ -80,7 +83,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let scale = bar.window().scale_factor();
         let px = |v: f32| (v * scale) as i32;
         let _ = menu.show();
-        menu.window().set_size(PhysicalSize::new(px(680.0) as u32, px(580.0) as u32));
+        menu.window()
+            .set_size(PhysicalSize::new(px(680.0) as u32, px(580.0) as u32));
         menu.window().set_position({
             let m = win::monitor_at(apps::cursor());
             PhysicalPosition::new(m.0 + (m.2 - px(680.0)) / 2, m.1 + (m.3 - px(580.0)) / 2)
@@ -92,7 +96,10 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     let weak = std::sync::Mutex::new(bar.as_weak());
     system::on_windows_key(move || {
-        let _ = weak.lock().unwrap().upgrade_in_event_loop(|bar| bar.invoke_menu());
+        let _ = weak
+            .lock()
+            .unwrap()
+            .upgrade_in_event_loop(|bar| bar.invoke_menu());
     });
     let sound = Volume::new()?;
     let weak = sound.as_weak();
@@ -105,7 +112,9 @@ fn main() -> Result<(), slint::PlatformError> {
     sound.on_mute(|| win::key(0xAD));
     let (popup, bar_ref) = (sound.as_weak(), bar.as_weak());
     bar.on_volume(move || {
-        let (Some(popup), Some(bar)) = (popup.upgrade(), bar_ref.upgrade()) else { return };
+        let (Some(popup), Some(bar)) = (popup.upgrade(), bar_ref.upgrade()) else {
+            return;
+        };
         if popup.window().is_visible() {
             let _ = popup.hide();
             return;
@@ -114,8 +123,12 @@ fn main() -> Result<(), slint::PlatformError> {
         let px = |v: f32| (v * scale) as i32;
         popup.set_level(system::volume());
         let _ = popup.show();
-        popup.window().set_size(PhysicalSize::new(px(280.0) as u32, px(52.0) as u32));
-        popup.window().set_position(PhysicalPosition::new(win::screen().0 - px(288.0), px(40.0)));
+        popup
+            .window()
+            .set_size(PhysicalSize::new(px(280.0) as u32, px(52.0) as u32));
+        popup
+            .window()
+            .set_position(PhysicalPosition::new(win::screen().0 - px(288.0), px(40.0)));
     });
     let speaker = sound.as_weak();
     let menu = launcher.as_weak();
@@ -123,7 +136,9 @@ fn main() -> Result<(), slint::PlatformError> {
     calendar::setup(&month);
     let (popup, bar_ref) = (month.as_weak(), bar.as_weak());
     bar.on_calendar(move || {
-        let (Some(popup), Some(bar)) = (popup.upgrade(), bar_ref.upgrade()) else { return };
+        let (Some(popup), Some(bar)) = (popup.upgrade(), bar_ref.upgrade()) else {
+            return;
+        };
         if popup.window().is_visible() {
             let _ = popup.hide();
             return;
@@ -131,8 +146,13 @@ fn main() -> Result<(), slint::PlatformError> {
         let scale = bar.window().scale_factor();
         let px = |v: f32| (v * scale) as i32;
         let _ = popup.show();
-        popup.window().set_size(PhysicalSize::new(px(300.0) as u32, px(300.0) as u32));
-        popup.window().set_position(PhysicalPosition::new((win::screen().0 - px(300.0)) / 2, px(190.0)));
+        popup
+            .window()
+            .set_size(PhysicalSize::new(px(300.0) as u32, px(300.0) as u32));
+        popup.window().set_position(PhysicalPosition::new(
+            (win::screen().0 - px(300.0)) / 2,
+            px(190.0),
+        ));
         popup.invoke_step(0);
     });
     let calendar_weak = month.as_weak();
@@ -156,19 +176,32 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let options = DockMenu::new()?;
     let chosen: Rc<RefCell<(String, Option<apps::Window>)>> = Default::default();
-    let (popup, dock_ref, all, pick) = (options.as_weak(), dock.as_weak(), items.clone(), chosen.clone());
+    let (popup, dock_ref, all, pick) = (
+        options.as_weak(),
+        dock.as_weak(),
+        items.clone(),
+        chosen.clone(),
+    );
     dock.on_quit_app(move |i| {
-        let (Some(popup), Some(dock)) = (popup.upgrade(), dock_ref.upgrade()) else { return };
-        let Some(item) = all.borrow().get(i as usize).cloned() else { return };
+        let (Some(popup), Some(dock)) = (popup.upgrade(), dock_ref.upgrade()) else {
+            return;
+        };
+        let Some(item) = all.borrow().get(i as usize).cloned() else {
+            return;
+        };
         popup.set_pinned(pins::contains(&item.0));
         popup.set_running(item.1.is_some());
         *pick.borrow_mut() = item;
         let scale = dock.window().scale_factor();
         let px = |v: f32| (v * scale) as i32;
         let _ = popup.show();
-        popup.window().set_size(PhysicalSize::new(px(180.0) as u32, px(80.0) as u32));
+        popup
+            .window()
+            .set_size(PhysicalSize::new(px(180.0) as u32, px(80.0) as u32));
         let (x, y) = apps::cursor();
-        popup.window().set_position(PhysicalPosition::new(x - px(90.0), y - px(96.0)));
+        popup
+            .window()
+            .set_position(PhysicalPosition::new(x - px(90.0), y - px(96.0)));
     });
     let (popup, pick) = (options.as_weak(), chosen.clone());
     options.on_pin(move || {
@@ -206,12 +239,18 @@ fn main() -> Result<(), slint::PlatformError> {
         // Off the keyboard hook's thread, which must never wait
         std::thread::spawn(move || {
             let paths = preview::selected(window);
-            let Some(first) = paths.first().cloned() else { return };
+            let Some(first) = paths.first().cloned() else {
+                return;
+            };
             if convert {
-                let _ = weak.upgrade_in_event_loop(move |bar| preview::wheel(paths, bar.window().scale_factor()));
+                let _ = weak.upgrade_in_event_loop(move |bar| {
+                    preview::wheel(paths, bar.window().scale_factor())
+                });
             } else {
                 let pixels = preview::decode(&first);
-                let _ = weak.upgrade_in_event_loop(move |bar| preview::show(first, pixels, bar.window().scale_factor()));
+                let _ = weak.upgrade_in_event_loop(move |bar| {
+                    preview::show(first, pixels, bar.window().scale_factor())
+                });
             }
         });
     });
@@ -220,7 +259,9 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     let (menu_bar, picker) = (bar.as_weak(), launcher.as_weak());
     dock.on_add(move || {
-        let (Some(bar), Some(picker)) = (menu_bar.upgrade(), picker.upgrade()) else { return };
+        let (Some(bar), Some(picker)) = (menu_bar.upgrade(), picker.upgrade()) else {
+            return;
+        };
         if !picker.window().is_visible() {
             bar.invoke_menu();
         }
@@ -230,12 +271,15 @@ fn main() -> Result<(), slint::PlatformError> {
     media::watch();
     let island = Island::new()?;
     // The mixer rows, and the controls behind them
-    let rows: Rc<RefCell<Vec<(u32, f32, windows::Win32::Media::Audio::ISimpleAudioVolume)>>> = Default::default();
+    let rows: Rc<RefCell<Vec<(u32, f32, windows::Win32::Media::Audio::ISimpleAudioVolume)>>> =
+        Default::default();
     panel::setup(&island);
     let (list, weak) = (rows.clone(), island.as_weak());
     island.on_mix(move |i, level| {
         let mut list = list.borrow_mut();
-        let Some(row) = list.get_mut(i as usize) else { return };
+        let Some(row) = list.get_mut(i as usize) else {
+            return;
+        };
         row.1 = level;
         mixer::set(&row.2, level);
         // Update the row in place, so the drag isn't interrupted
@@ -261,92 +305,138 @@ fn main() -> Result<(), slint::PlatformError> {
             island.set_level(level);
         }
     });
-    // One page per swipe: a touchpad sends many events, so wait for a pause
-    let weak = island.as_weak();
+
     // Notifications drop in under the island
     let toast = Toast::new()?;
     toast.set_app("".into());
-    let weak = toast.as_weak();
+    let toast_weak = toast.as_weak();
     toast.on_dismiss(move || {
-        if let Some(toast) = weak.upgrade() {
+        if let Some(toast) = toast_weak.upgrade() {
             let _ = toast.hide();
         }
     });
     let hide_at = Rc::new(std::cell::Cell::new(std::time::Instant::now()));
-    let (weak, until) = (toast.as_weak(), hide_at.clone());
+    let (toast_timer_weak, until) = (toast.as_weak(), hide_at.clone());
     let (send, notes) = std::sync::mpsc::channel::<(String, String)>();
     notices::watch(move |app, text| {
         let _ = send.send((app, text));
     });
     let notice_timer = Timer::default();
     notice_timer.start(TimerMode::Repeated, Duration::from_millis(400), move || {
-        let Some(toast) = weak.upgrade() else { return };
+        let Some(toast) = toast_timer_weak.upgrade() else {
+            return;
+        };
         if let Ok((app, text)) = notes.try_recv() {
             toast.set_app(app.into());
             toast.set_message(text.into());
             let _ = toast.show();
             let scale = toast.window().scale_factor();
             let (w, h) = ((420.0 * scale) as i32, (74.0 * scale) as i32);
-            toast.window().set_size(PhysicalSize::new(w as u32, h as u32));
-            toast.window().set_position(PhysicalPosition::new((win::screen().0 - w) / 2, (36.0 * scale) as i32));
+            toast
+                .window()
+                .set_size(PhysicalSize::new(w as u32, h as u32));
+            toast.window().set_position(PhysicalPosition::new(
+                (win::screen().0 - w) / 2,
+                (36.0 * scale) as i32,
+            ));
             desktop::raise("Toast");
             until.set(std::time::Instant::now() + Duration::from_secs(5));
         } else if toast.window().is_visible() && std::time::Instant::now() > until.get() {
             let _ = toast.hide();
         }
     });
+
     let island_weak = island.as_weak();
     // A fast timer of its own makes the drop-down react at once
     let covered_now = Rc::new(std::cell::Cell::new(false));
     let shared = covered_now.clone();
     let weak = island.as_weak();
     // The window keeps one size; only its visible shape changes
-    let mut placed = None;
+    let mut placed: Option<(i32, i32, i32, i32)> = None;
     let moving = Rc::new(std::cell::Cell::new(std::time::Instant::now()));
     let started = moving.clone();
-    let mut through = None;
+    let mut through: Option<bool> = None;
+    let mut last_through_check = std::time::Instant::now() - Duration::from_secs(2);
+    let mut raised_for_open = false;
     let fast = Timer::default();
     fast.start(TimerMode::Repeated, Duration::from_millis(16), move || {
-        let Some(island) = weak.upgrade() else { return };
+        let Some(island) = weak.upgrade() else {
+            return;
+        };
         let scale = island.window().scale_factor();
         preview::drag_tick(scale);
         let px = |v: f32| (v * scale) as i32;
         let (left, top, screen, _, _) = win::monitor();
         let (x, y) = apps::cursor();
         let (x, y) = (x - left, y - top);
-        let (w, h) = if island.get_open() { (420.0, island.get_full()) } else { (520.0, 40.0) };
+        let (w, h) = if island.get_open() {
+            (420.0, island.get_full())
+        } else {
+            (520.0, 40.0)
+        };
         let shown = !covered_now.get() || island.get_open() || y <= 2;
         let hovering = shown && (x - screen / 2).abs() <= px(w) / 2 && y >= 0 && y <= px(h);
+
         if hovering && !island.get_open() {
+            if through != Some(false) {
+                through = Some(false);
+                last_through_check = std::time::Instant::now();
+                desktop::click_through("Island", false);
+            }
             island.set_open(true);
             started.set(std::time::Instant::now());
-            desktop::raise("Island");
-            // Asking Windows for the volume can stall, so do it after the animation
-            let later = island.as_weak();
-            Timer::single_shot(Duration::from_millis(420), move || {
-                if let Some(island) = later.upgrade() {
-                    island.set_level(system::volume());
-                }
-            });
-        } else if !hovering && island.get_open() && (island.get_view() == 0 || apps::foreground().is_some()) {
+            if !raised_for_open {
+                raised_for_open = true;
+                desktop::raise("Island");
+            }
+        } else if !hovering
+            && island.get_open()
+            && (island.get_view() == 0 || apps::foreground().is_some())
+        {
             island.set_open(false);
             started.set(std::time::Instant::now());
             island.set_view(0);
+            raised_for_open = false;
         }
+
         let (width, height) = (px(520.0), px(460.0));
-        let next = (width, height, left + (screen - width) / 2, top + if shown { 0 } else { -height });
-        if placed != Some(next) {
-            placed = Some(next);
-            island.window().set_size(PhysicalSize::new(next.0 as u32, next.1 as u32));
-            island.window().set_position(PhysicalPosition::new(next.2, next.3));
+        let next = (
+            width,
+            height,
+            left + (screen - width) / 2,
+            top + if shown { 0 } else { -height },
+        );
+        match placed {
+            Some(prev) if prev == next => {}
+            Some(prev) => {
+                placed = Some(next);
+                if prev.0 != next.0 || prev.1 != next.1 {
+                    island
+                        .window()
+                        .set_size(PhysicalSize::new(next.0 as u32, next.1 as u32));
+                }
+                if prev.2 != next.2 || prev.3 != next.3 {
+                    island
+                        .window()
+                        .set_position(PhysicalPosition::new(next.2, next.3));
+                }
+            }
+            None => {
+                placed = Some(next);
+                island
+                    .window()
+                    .set_size(PhysicalSize::new(next.0 as u32, next.1 as u32));
+                island
+                    .window()
+                    .set_position(PhysicalPosition::new(next.2, next.3));
+            }
         }
+
         // Click-through only once it has finished closing: it slows drawing down
-        let closed = !island.get_open() && started.get().elapsed() > Duration::from_millis(400);
-        // Only call into Windows when the answer changes
-        // (checked again once a second, in case Windows reset the window)
-        let key = (closed, started.get().elapsed().as_secs());
-        if through != Some(key) {
-            through = Some(key);
+        let closed = !island.get_open() && !hovering && started.get().elapsed() > Duration::from_millis(400);
+        if through != Some(closed) || last_through_check.elapsed() >= Duration::from_secs(1) {
+            through = Some(closed);
+            last_through_check = std::time::Instant::now();
             desktop::click_through("Island", closed);
         }
     });
@@ -357,13 +447,15 @@ fn main() -> Result<(), slint::PlatformError> {
     let mut focused = String::new();
     let (mut covered, mut bar_up, mut dock_up) = (false, true, true);
     let mut bar_at = (0, 0);
-    let mut dock_at = (0, 0, 0, 0);
+    let mut dock_at: Option<(i32, i32, i32, i32)> = None;
     let mixer_elsewhere = screens::setup(&island, &dock);
     let mut tick = move || {
         if moving.get().elapsed() < Duration::from_millis(450) {
             return;
         }
-        let (Some(bar), Some(dock)) = (bar_weak.upgrade(), dock_weak.upgrade()) else { return };
+        let (Some(bar), Some(dock)) = (bar_weak.upgrade(), dock_weak.upgrade()) else {
+            return;
+        };
 
         // Status text
         bar.set_date(Local::now().format("%a %-d %b, %I:%M %p").to_string().into());
@@ -375,34 +467,60 @@ fn main() -> Result<(), slint::PlatformError> {
         let running = apps::cached();
         let mut now: Vec<(String, Option<apps::Window>)> = pinned
             .iter()
-            .map(|p| (p.clone(), running.iter().find(|(r, _)| r.eq_ignore_ascii_case(p)).map(|(_, w)| *w)))
+            .map(|p| {
+                (
+                    p.clone(),
+                    running
+                        .iter()
+                        .find(|(r, _)| r.eq_ignore_ascii_case(p))
+                        .map(|(_, w)| *w),
+                )
+            })
             .collect();
         for (path, window) in &running {
             if !now.iter().any(|(p, _)| p.eq_ignore_ascii_case(path)) {
                 now.push((path.clone(), Some(*window)));
             }
         }
-        now.retain(|(p, _)| cache.entry(p.clone()).or_insert_with(|| win::icon(p).or_else(|| win::file_icon(p))).is_some());
+        now.retain(|(p, _)| {
+            cache
+                .entry(p.clone())
+                .or_insert_with(|| win::icon(p).or_else(|| win::file_icon(p)))
+                .is_some()
+        });
         // The program you're using right now
         if let Some(path) = apps::active_path() {
             focused = path;
         }
         if !focused.is_empty() {
-            let name = Path::new(&focused).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            let name = Path::new(&focused)
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
             bar.set_app(name.into());
-            let icon = cache.entry(focused.clone()).or_insert_with(|| win::icon(&focused));
+            let icon = cache
+                .entry(focused.clone())
+                .or_insert_with(|| win::icon(&focused));
             bar.set_app_icon(icon.clone().unwrap_or_default());
         }
         bar.set_language(win::language().into());
         desktop::keep_everywhere("Top bar");
         desktop::keep_everywhere("Dock");
         desktop::keep_everywhere("Island");
-        
-        let state: Vec<(String, bool, bool)> = now.iter().map(|(p, w)| (p.clone(), w.is_some(), p.eq_ignore_ascii_case(&focused))).collect();
+
+        let state: Vec<(String, bool, bool)> = now
+            .iter()
+            .map(|(p, w)| (p.clone(), w.is_some(), p.eq_ignore_ascii_case(&focused)))
+            .collect();
         if state != shown {
             let model: Vec<App> = state
                 .iter()
-                .map(|(p, running, active)| App { icon: cache[p].clone().unwrap_or_default(), running: *running, active: *active })
+                .map(|(p, running, active)| App {
+                    icon: cache[p].clone().unwrap_or_default(),
+                    running: *running,
+                    active: *active,
+                })
                 .collect();
             dock.set_apps(ModelRc::from(Rc::new(VecModel::from(model))));
             shown = state;
@@ -433,7 +551,11 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(menu) = menu.upgrade() {
                 let _ = menu.hide();
             }
-            bar.set_active(if title.is_empty() { "Desktop".into() } else { title.into() });
+            bar.set_active(if title.is_empty() {
+                "Desktop".into()
+            } else {
+                title.into()
+            });
         }
         bar_up = !covered || y <= 1 || (bar_up && y < height);
         let over_dock = x >= left + (screen - width) / 2 && x <= left + (screen + width) / 2;
@@ -441,8 +563,10 @@ fn main() -> Result<(), slint::PlatformError> {
 
         if bar_at != (screen, height) {
             bar_at = (screen, height);
-            bar.window().set_size(PhysicalSize::new(screen as u32, height as u32));
-            bar.window().set_position(PhysicalPosition::new(0, -height * 4));
+            bar.window()
+                .set_size(PhysicalSize::new(screen as u32, height as u32));
+            bar.window()
+                .set_position(PhysicalPosition::new(0, -height * 4));
         }
         shared.set(covered);
         if let Some(island) = island_weak.upgrade() {
@@ -451,7 +575,14 @@ fn main() -> Result<(), slint::PlatformError> {
                 if rows.borrow().is_empty() {
                     use slint::Model;
                     *rows.borrow_mut() = mixer::sessions().into_iter().take(6).collect();
-                    let mixes: Vec<Mix> = rows.borrow().iter().map(|(id, level, _)| Mix { name: apps::process_name(*id).into(), level: *level }).collect();
+                    let mixes: Vec<Mix> = rows
+                        .borrow()
+                        .iter()
+                        .map(|(id, level, _)| Mix {
+                            name: apps::process_name(*id).into(),
+                            level: *level,
+                        })
+                        .collect();
                     let _ = island.get_mixes().row_count();
                     island.set_mixes(ModelRc::from(Rc::new(VecModel::from(mixes))));
                 }
@@ -469,11 +600,32 @@ fn main() -> Result<(), slint::PlatformError> {
             dock.set_fore(island.get_fore());
             island.set_charging(win::charging());
         }
-        let next = (width, tall, left + (screen - width) / 2, if dock_up { dock_y } else { full });
-        if dock_at != next {
-            dock_at = next;
-            dock.window().set_size(PhysicalSize::new(next.0 as u32, next.1 as u32));
-            dock.window().set_position(PhysicalPosition::new(next.2, next.3));
+        let next = (
+            width,
+            tall,
+            left + (screen - width) / 2,
+            if dock_up { dock_y } else { full },
+        );
+        match dock_at {
+            Some(prev) if prev == next => {}
+            Some(prev) => {
+                dock_at = Some(next);
+                if prev.0 != next.0 || prev.1 != next.1 {
+                    dock.window()
+                        .set_size(PhysicalSize::new(next.0 as u32, next.1 as u32));
+                }
+                if prev.2 != next.2 || prev.3 != next.3 {
+                    dock.window()
+                        .set_position(PhysicalPosition::new(next.2, next.3));
+                }
+            }
+            None => {
+                dock_at = Some(next);
+                dock.window()
+                    .set_size(PhysicalSize::new(next.0 as u32, next.1 as u32));
+                dock.window()
+                    .set_position(PhysicalPosition::new(next.2, next.3));
+            }
         }
     };
 
