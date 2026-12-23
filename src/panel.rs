@@ -129,6 +129,8 @@ pub fn setup(island: &Island) {
         LAST.with_borrow(|last| island.set_items(rows(last[slot].clone())));
         let weak = weak.clone();
         std::thread::spawn(move || {
+            let on = is_on(view);
+            let _ = weak.upgrade_in_event_loop(move |island| island.set_radio_on(on));
             let found = scan(view);
             let _ = weak.upgrade_in_event_loop(move |island| {
                 let found: Vec<Row> = found.into_iter().map(|(name, detail, connected, secure)| Row { name: name.into(), detail: detail.into(), connected, secure }).collect();
@@ -137,6 +139,17 @@ pub fn setup(island: &Island) {
                     island.set_items(rows(found));
                 }
             });
+        });
+    });
+
+    let weak = island.as_weak();
+    island.on_radio(move |view, on| {
+        let weak = weak.clone();
+        std::thread::spawn(move || {
+            switch(view, on);
+            // Give the adapter a moment, then list again
+            std::thread::sleep(std::time::Duration::from_millis(1200));
+            let _ = weak.upgrade_in_event_loop(move |island| island.invoke_select(view));
         });
     });
 
@@ -196,4 +209,24 @@ pub fn setup(island: &Island) {
             names(&island, &all);
         }
     });
+}
+
+/// The Wi-Fi (view 1) or Bluetooth (view 2) switch.
+fn radio(view: i32) -> Option<windows::Devices::Radios::Radio> {
+    use windows::Devices::Radios::{Radio, RadioKind};
+    let kind = if view == 1 { RadioKind::WiFi } else { RadioKind::Bluetooth };
+    let _ = Radio::RequestAccessAsync().and_then(|a| a.join());
+    let all = Radio::GetRadiosAsync().and_then(|a| a.join()).ok()?;
+    all.into_iter().find(|r| r.Kind().ok() == Some(kind))
+}
+
+fn is_on(view: i32) -> bool {
+    radio(view).and_then(|r| r.State().ok()) == Some(windows::Devices::Radios::RadioState::On)
+}
+
+fn switch(view: i32, on: bool) {
+    use windows::Devices::Radios::RadioState;
+    if let Some(radio) = radio(view) {
+        let _ = radio.SetStateAsync(if on { RadioState::On } else { RadioState::Off }).and_then(|a| a.join());
+    }
 }

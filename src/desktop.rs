@@ -75,13 +75,22 @@ pub fn raise(title: &str) {
     }
 }
 
-/// Cuts the window down to the pill: cheaper than resizing, and clicks pass around it.
-pub fn clip(title: &str, window_width: i32, width: i32, height: i32, radius: i32) {
-    use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
-    let left = (window_width - width) / 2;
+/// Lets clicks fall through the window while the drop-down is closed.
+pub fn click_through(title: &str, on: bool) {
     unsafe {
-        let shape = CreateRoundRectRgn(left, 0, left + width + 1, height + 1, radius * 2, radius * 2);
-        SetWindowRgn(FindWindowW(null(), wide(title).as_ptr()), shape, 1);
+        let window = FindWindowW(null(), wide(title).as_ptr());
+        if window.is_null() {
+            return;
+        }
+        let style = GetWindowLongW(window, GWL_EXSTYLE) as u32;
+        let both = WS_EX_LAYERED | WS_EX_TRANSPARENT;
+        let want = if on { style | both } else { style & !both };
+        if want != style {
+            SetWindowLongW(window, GWL_EXSTYLE, want as i32);
+            if on {
+                SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA);
+            }
+        }
     }
 }
 

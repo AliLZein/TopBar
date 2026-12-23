@@ -95,26 +95,46 @@ pub fn screen_height() -> i32 {
     unsafe { GetSystemMetrics(SM_CYSCREEN) }
 }
 
-/// Title of the active window and whether it covers the screen. None if it is one of ours.
-pub fn foreground() -> Option<(String, Option<bool>)> {
-    // Things happening on another monitor leave the bar as it was
-    let primary = |x: i32, y: i32| unsafe { x >= 0 && y >= 0 && x < GetSystemMetrics(SM_CXSCREEN) && y < screen_height() };
+/// Is the active window maximized or fullscreen on the monitor holding this point?
+pub fn covered(point: (i32, i32)) -> bool {
+    use windows_sys::Win32::Graphics::Gdi::*;
     unsafe {
         let window = GetForegroundWindow();
-        if process_id(window) == std::process::id() {
-            return None;
+        let monitor = MonitorFromPoint(POINT { x: point.0, y: point.1 }, MONITOR_DEFAULTTONEAREST);
+        if process_id(window) == std::process::id() || MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) != monitor {
+            return false;
         }
         let mut class = [0u16; 32];
         let n = GetClassNameW(window, class.as_mut_ptr(), 32);
         let class = String::from_utf16_lossy(&class[..n.max(0) as usize]);
         if class == "Progman" || class == "WorkerW" {
-            let (x, y) = cursor();
-            return Some(("Desktop".into(), primary(x, y).then_some(false)));
+            return false;
         }
+        let (left, top, width, height, _) = crate::win::monitor_at(point);
         let mut r: RECT = mem::zeroed();
         GetWindowRect(window, &mut r);
-        let fullscreen = r.left <= 0 && r.top <= 0 && r.right >= GetSystemMetrics(SM_CXSCREEN) && r.bottom >= screen_height();
-        let here = primary((r.left + r.right) / 2, (r.top + r.bottom) / 2);
-        Some((crate::win::active_title(), here.then(|| IsZoomed(window) != 0 || fullscreen)))
+        IsZoomed(window) != 0 || (r.left <= left && r.top <= top && r.right >= left + width && r.bottom >= top + height)
     }
+}
+
+/// Title of the active window, and whether it covers the main monitor. None if it's ours.
+pub fn foreground() -> Option<(String, Option<bool>)> {
+    if process_id(unsafe { GetForegroundWindow() }) == std::process::id() {
+        return None;
+    }
+    Some((crate::win::active_title(), Some(covered((0, 0)))))
+}
+
+static OPEN_APPS: std::sync::Mutex<Vec<(String, isize)>> = std::sync::Mutex::new(Vec::new());
+
+pub fn watch() {
+    std::thread::spawn(|| loop {
+        let list = running().into_iter().map(|(p, w)| (p, w as isize)).collect();
+        *OPEN_APPS.lock().unwrap() = list;
+        std::thread::sleep(std::time::Duration::from_millis(400));
+    });
+}
+
+pub fn cached() -> Vec<(String, HWND)> {
+    OPEN_APPS.lock().unwrap().iter().map(|(p, w)| (p.clone(), *w as HWND)).collect()
 }

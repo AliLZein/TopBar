@@ -264,6 +264,19 @@ pub fn setup(launcher: &Launcher) {
         // -1 means Enter: open the first result
         let chosen = if i < 0 { paths.iter().find(|p| !p.is_empty()) } else { paths.get(i as usize).filter(|p| !p.is_empty()) };
         let Some(path) = chosen else { return };
+        if let Some(launcher) = weak.upgrade().filter(|l| l.get_adding()) {
+            // Stays open, so several apps can be changed in one go
+            let name = Path::new(path).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            let before = crate::pins::contains(path);
+            crate::pins::toggle(path);
+            let message = match (before, crate::pins::contains(path)) {
+                (false, true) => format!("Added {name}"),
+                (true, false) => format!("Removed {name}"),
+                _ => format!("{name} can't be added to the dock"),
+            };
+            launcher.set_hint(message.into());
+            return;
+        }
         win::open(path);
         if !path.starts_with("https:") {
             let mut list = recent();

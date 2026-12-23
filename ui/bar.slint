@@ -110,10 +110,12 @@ export component Dock inherits Window {
     callback launch(int);
     callback quit-app(int);
     callback menu();
+    callback add();
     callback media(int);
     property <length> end: 74px + root.apps.length * 52px;
 
-    title: "Dock";
+    in property <string> name: "Dock";
+    title: root.name;
     no-frame: true;
     always-on-top: true;
     background: transparent;
@@ -147,6 +149,13 @@ export component Dock inherits Window {
             }
         }
     }
+    Rectangle {
+        x: root.end; y: 9px; width: 46px; height: 46px; border-radius: 13px;
+        background: root.fore.with-alpha(plus.has-hover ? 0.25 : 0.1);
+        Text { text: "+"; color: root.fore; font-size: 24px; horizontal-alignment: center; vertical-alignment: center; }
+        plus := TouchArea { clicked => { root.add(); } }
+    }
+
     for app[i] in root.apps: Rectangle {
         x: 74px + i * 52px + (46px - self.width) / 2;
         y: 58px;
@@ -167,6 +176,8 @@ export component Launcher inherits Window {
     callback search(string);
     callback open(int);
     callback pin(int);
+    in-out property <bool> adding;
+    in property <string> hint: "Search apps";
     callback step(int);
     // Scrolls so the highlighted tile can be seen
     public function reveal(top: length) {
@@ -220,7 +231,7 @@ export component Launcher inherits Window {
             background: #ffffff12;
             border-width: 1px;
             border-color: input.has-focus ? #b04fc4 : transparent;
-            if input.text == "": Text { x: 14px; text: "Search apps (right-click one to add it to the dock)"; color: #9a9aa2; font-size: 14px; vertical-alignment: center; }
+            if input.text == "": Text { x: 14px; text: root.hint; color: #9a9aa2; font-size: 14px; vertical-alignment: center; }
             input := TextInput {
                 x: 14px;
                 width: parent.width - 28px;
@@ -261,6 +272,7 @@ export component Launcher inherits Window {
                 y: tile.y;
                 width: tile.header ? 648px : 104px;
                 height: tile.header ? 26px : 88px;
+                visible: tile.y + flick.content-y > -96px && tile.y + flick.content-y < flick.height;
                 border-radius: 12px;
                 background: !tile.header && i == root.selected ? #b04fc455 : !tile.header && touch.has-hover ? #ffffff1a : transparent;
                 border-width: i == root.selected ? 1px : 0px;
@@ -422,6 +434,7 @@ export component Island inherits Window {
     in property <string> date;
     in property <string> battery;
     in property <string> battery-icon;
+    in property <bool> charging;
     in property <string> info;
     in property <float> level;
     in property <[Mix]> mixes;
@@ -440,6 +453,8 @@ export component Island inherits Window {
     callback mix(int, float);
     callback select(int);
     callback act(int, string, bool);
+    in property <bool> radio-on;
+    callback radio(int, bool);
     callback noted(string);
     callback theme(int);
     callback tune(int, float);
@@ -447,7 +462,8 @@ export component Island inherits Window {
     callback keep();
     callback remove();
 
-    title: "Island";
+    in property <string> name: "Island";
+    title: root.name;
     no-frame: true;
     always-on-top: true;
     background: transparent;
@@ -455,20 +471,20 @@ export component Island inherits Window {
     preferred-height: 460px;
     default-font-family: "Segoe UI Variable Text";
 
-    Rectangle {
+    panel := Rectangle {
         x: (parent.width - self.width) / 2;
         y: 1px;
         width: root.open ? 420px : 520px;
         height: root.open ? root.full - 2px : 38px;
-        border-radius: root.open ? 28px : 19px;
+        border-radius: root.open ? 30px : 19px;
         background: root.back;
         border-width: 1px;
         border-color: root.fore.with-alpha(0.12);
-        clip: true;
-        animate width, height, border-radius { duration: 240ms; easing: ease-out; }
-
-        // Resting pill: time | player | Wi-Fi, sound, battery. A click on empty space opens it.
-        if !root.open: Rectangle {
+        animate width, height, border-radius { duration: 380ms; easing: cubic-bezier(0.2, 0.9, 0.3, 1.12); }
+    }
+        Rectangle {
+            x: (parent.width - self.width) / 2; y: 0px;
+            visible: !root.open && panel.height < 70px;
             width: 520px; height: 38px;
             TouchArea { clicked => { root.open = true; } }
             Text { x: 18px; width: 70px; text: root.time; color: root.fore; font-size: 13px; font-weight: 700; vertical-alignment: center; }
@@ -476,14 +492,16 @@ export component Island inherits Window {
             Text { x: 190px; width: 160px; text: root.song == "" ? "Nothing playing" : root.song; color: root.fore; font-size: 12px; overflow: elide; vertical-alignment: center; }
             Chip { x: 362px; y: 4px; width: 32px; icon: "\u{e701}"; ink: root.fore; glow: root.accent; clicked => { root.open = true; root.select(1); } }
             Chip { x: 398px; y: 4px; width: 32px; icon: "\u{e767}"; ink: root.fore; glow: root.accent; clicked => { root.open = true; root.select(5); } }
-            Text { x: 434px; width: 20px; text: root.battery-icon; font-family: "Segoe Fluent Icons"; font-size: 17px; color: root.fore; vertical-alignment: center; }
-            Text { x: 454px; width: 48px; text: root.battery; color: root.fore; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
+            Text { x: 436px; y: 0px; width: 26px; height: 38px; text: root.battery-icon; font-family: "Segoe Fluent Icons"; font-size: 18px; color: root.charging ? #46d369 : root.fore; horizontal-alignment: center; vertical-alignment: center; }
+            Text { x: 466px; y: 0px; width: 42px; height: 38px; text: root.battery; color: root.fore; font-size: 12px; vertical-alignment: center; }
         }
-        if root.open: Rectangle {
-            x: 0px; y: 0px; width: 420px; height: root.full;
+        Rectangle {
+            x: (parent.width - self.width) / 2; y: 0px; width: 420px; height: root.full;
+            // Contents fade in once the shape is mostly there, and leave at once
+            opacity: root.open ? 1 : 0;
+            visible: self.opacity > 0;
+            animate opacity { duration: root.open ? 200ms : 70ms; delay: root.open ? 110ms : 0ms; }
             Text { x: 24px; y: 14px; height: 26px; text: root.time; color: root.fore; font-size: 19px; font-weight: 700; vertical-alignment: center; }
-            Text { x: 258px; y: 14px; height: 26px; width: 60px; text: root.battery; color: root.fore; font-size: 12px; vertical-alignment: center; }
-            Text { x: 232px; y: 14px; width: 22px; height: 26px; text: root.battery-icon; font-family: "Segoe Fluent Icons"; font-size: 18px; color: root.fore; vertical-alignment: center; }
             Chip { x: 326px; y: 12px; width: 32px; icon: "\u{e721}"; ink: root.fore; glow: root.accent; clicked => { root.media(20); } }
             Chip { x: 366px; y: 12px; width: 32px; icon: "\u{e711}"; ink: root.fore; glow: root.accent; clicked => { root.media(99); } }
             for name[i] in ["Player", "Wi-Fi", "Bluetooth", "Notes", "Themes", "Sound"]: Chip {
@@ -522,8 +540,10 @@ export component Island inherits Window {
                         }
                     }
                 }
-                Chip { x: 20px; y: 228px; width: 300px; label: root.view == 1 ? "More Wi-Fi settings" : "More Bluetooth settings"; ink: root.fore; glow: root.accent; clicked => { root.act(root.view, "", false); } }
-                Chip { x: 328px; y: 228px; width: 72px; icon: "\u{e72c}"; ink: root.fore; glow: root.accent; clicked => { root.select(root.view); } }
+                Chip { x: 20px; y: 228px; width: 176px; label: "More settings"; ink: root.fore; glow: root.accent; clicked => { root.act(root.view, "", false); } }
+                Chip { x: 204px; y: 228px; width: 58px; label: "On"; ink: root.fore; glow: root.accent; on: root.radio-on; clicked => { root.radio(root.view, true); } }
+                Chip { x: 268px; y: 228px; width: 58px; label: "Off"; ink: root.fore; glow: root.accent; on: !root.radio-on; clicked => { root.radio(root.view, false); } }
+                Chip { x: 334px; y: 228px; width: 66px; icon: "\u{e72c}"; ink: root.fore; glow: root.accent; clicked => { root.select(root.view); } }
             }
             if root.view == 3: Rectangle {
                 x: 20px; y: 94px; width: 380px; height: 158px; border-radius: 12px; background: root.fore.with-alpha(0.08); clip: true;
@@ -561,7 +581,6 @@ export component Island inherits Window {
                 }
             }
         }
-    }
 }
 
 export component Preview inherits Window {

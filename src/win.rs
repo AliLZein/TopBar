@@ -35,9 +35,27 @@ pub fn language() -> String {
     }
 }
 
+fn power() -> SYSTEM_POWER_STATUS {
+    unsafe {
+        let mut status: SYSTEM_POWER_STATUS = mem::zeroed();
+        GetSystemPowerStatus(&mut status);
+        status
+    }
+}
+
+pub fn charging() -> bool {
+    power().ACLineStatus == 1
+}
+
 pub fn battery_icon() -> String {
     let percent: u32 = battery().trim_end_matches('%').parse().unwrap_or(100);
-    let code = if percent >= 95 { 0xE83F } else { 0xE850 + percent / 10 };
+    // Plugged in shows the bolt versions, on battery the plain ones
+    let code = match (charging(), percent >= 95) {
+        (true, true) => 0xEA93,
+        (true, false) => 0xE85A + percent / 10,
+        (false, true) => 0xE83F,
+        (false, false) => 0xE850 + percent / 10,
+    };
     char::from_u32(code).unwrap_or(' ').to_string()
 }
 
@@ -137,4 +155,39 @@ fn pixels(handle: HICON, SIZE: i32) -> Option<slint::Image> {
         let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&pixels, SIZE as u32, SIZE as u32);
         Some(slint::Image::from_rgba8(buffer))
     }
+}
+
+unsafe extern "system" fn found(monitor: HMONITOR, _: HDC, _: *mut windows_sys::Win32::Foundation::RECT, list: isize) -> i32 {
+    let mut info: MONITORINFO = mem::zeroed();
+    info.cbSize = mem::size_of::<MONITORINFO>() as u32;
+    GetMonitorInfoW(monitor, &mut info);
+    let r = info.rcMonitor;
+    if r.left != 0 || r.top != 0 {
+        (*(list as *mut Vec<(i32, i32)>)).push(((r.left + r.right) / 2, (r.top + r.bottom) / 2));
+    }
+    1
+}
+
+/// The centre of every monitor except the main one.
+pub fn other_monitors() -> Vec<(i32, i32)> {
+    let mut list: Vec<(i32, i32)> = Vec::new();
+    unsafe { EnumDisplayMonitors(null_mut(), std::ptr::null(), Some(found), &mut list as *mut _ as isize) };
+    list
+}
+
+/// (left, top, width, height, work-area bottom) of the monitor holding this point.
+pub fn monitor_at((x, y): (i32, i32)) -> (i32, i32, i32, i32, i32) {
+    unsafe {
+        let at = windows_sys::Win32::Foundation::POINT { x, y };
+        let mut info: MONITORINFO = mem::zeroed();
+        info.cbSize = mem::size_of::<MONITORINFO>() as u32;
+        GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), &mut info);
+        let r = info.rcMonitor;
+        (r.left, r.top, r.right - r.left, r.bottom - r.top, info.rcWork.bottom)
+    }
+}
+
+/// The main monitor, where the main drop-down and dock live.
+pub fn monitor() -> (i32, i32, i32, i32, i32) {
+    monitor_at((0, 0))
 }

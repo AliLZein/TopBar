@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod win;
 mod apps;
+mod screens;
 mod panel;
 mod notices;
 mod office;
@@ -28,6 +29,9 @@ C:\Program Files\Notepad++\notepad++.exe
 C:\Windows\System32\cmd.exe";
 
 fn main() -> Result<(), slint::PlatformError> {
+    // The Skia renderer: a little more memory for much smoother drawing
+    std::env::set_var("SLINT_BACKEND", "winit-skia-opengl");
+    apps::watch();
     let user = std::env::var("USERNAME").unwrap_or_else(|_| "User".into());
     let bar = Bar::new()?;
     let dock = Dock::new()?;
@@ -77,7 +81,12 @@ fn main() -> Result<(), slint::PlatformError> {
         let px = |v: f32| (v * scale) as i32;
         let _ = menu.show();
         menu.window().set_size(PhysicalSize::new(px(680.0) as u32, px(580.0) as u32));
-        menu.window().set_position(PhysicalPosition::new((win::screen().0 - px(680.0)) / 2, (apps::screen_height() - px(580.0)) / 2));
+        menu.window().set_position({
+            let m = win::monitor_at(apps::cursor());
+            PhysicalPosition::new(m.0 + (m.2 - px(680.0)) / 2, m.1 + (m.3 - px(580.0)) / 2)
+        });
+        menu.set_adding(false);
+        menu.set_hint("Search apps (right-click one to add it to the dock)".into());
         menu.invoke_reset();
         apps::focus(system::find("Launcher"));
     });
@@ -156,10 +165,10 @@ fn main() -> Result<(), slint::PlatformError> {
         *pick.borrow_mut() = item;
         let scale = dock.window().scale_factor();
         let px = |v: f32| (v * scale) as i32;
-        let at = dock.window().position();
         let _ = popup.show();
         popup.window().set_size(PhysicalSize::new(px(180.0) as u32, px(80.0) as u32));
-        popup.window().set_position(PhysicalPosition::new(at.x + px(i as f32 * 52.0 + 7.0), at.y - px(86.0)));
+        let (x, y) = apps::cursor();
+        popup.window().set_position(PhysicalPosition::new(x - px(90.0), y - px(96.0)));
     });
     let (popup, pick) = (options.as_weak(), chosen.clone());
     options.on_pin(move || {
@@ -208,6 +217,15 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     system::on_close_key(|| {
         let _ = slint::invoke_from_event_loop(preview::close);
+    });
+    let (menu_bar, picker) = (bar.as_weak(), launcher.as_weak());
+    dock.on_add(move || {
+        let (Some(bar), Some(picker)) = (menu_bar.upgrade(), picker.upgrade()) else { return };
+        if !picker.window().is_visible() {
+            bar.invoke_menu();
+        }
+        picker.set_hint("Click apps to add or remove them from the dock. Esc when done.".into());
+        picker.set_adding(true);
     });
     media::watch();
     let island = Island::new()?;
@@ -284,45 +302,52 @@ fn main() -> Result<(), slint::PlatformError> {
     let weak = island.as_weak();
     // The window keeps one size; only its visible shape changes
     let mut placed = None;
-    let mut shape = (0, 0);
-    let mut linger = 0;
+    let moving = Rc::new(std::cell::Cell::new(std::time::Instant::now()));
+    let started = moving.clone();
+    let mut through = None;
     let fast = Timer::default();
     fast.start(TimerMode::Repeated, Duration::from_millis(16), move || {
         let Some(island) = weak.upgrade() else { return };
         let scale = island.window().scale_factor();
         preview::drag_tick(scale);
         let px = |v: f32| (v * scale) as i32;
-        let screen = win::screen().0;
+        let (left, top, screen, _, _) = win::monitor();
         let (x, y) = apps::cursor();
+        let (x, y) = (x - left, y - top);
         let (w, h) = if island.get_open() { (420.0, island.get_full()) } else { (520.0, 40.0) };
         let shown = !covered_now.get() || island.get_open() || y <= 2;
         let hovering = shown && (x - screen / 2).abs() <= px(w) / 2 && y >= 0 && y <= px(h);
         if hovering && !island.get_open() {
-            island.set_level(system::volume());
             island.set_open(true);
+            started.set(std::time::Instant::now());
+            desktop::raise("Island");
+            // Asking Windows for the volume can stall, so do it after the animation
+            let later = island.as_weak();
+            Timer::single_shot(Duration::from_millis(420), move || {
+                if let Some(island) = later.upgrade() {
+                    island.set_level(system::volume());
+                }
+            });
         } else if !hovering && island.get_open() && (island.get_view() == 0 || apps::foreground().is_some()) {
             island.set_open(false);
+            started.set(std::time::Instant::now());
             island.set_view(0);
-            linger = 16; // let it finish closing before the shape shrinks
         }
         let (width, height) = (px(520.0), px(460.0));
-        let next = (width, height, if shown { 0 } else { -height });
+        let next = (width, height, left + (screen - width) / 2, top + if shown { 0 } else { -height });
         if placed != Some(next) {
             placed = Some(next);
-            island.window().set_size(PhysicalSize::new(width as u32, height as u32));
-            island.window().set_position(PhysicalPosition::new((screen - width) / 2, next.2));
+            island.window().set_size(PhysicalSize::new(next.0 as u32, next.1 as u32));
+            island.window().set_position(PhysicalPosition::new(next.2, next.3));
         }
-        linger = (linger - 1).max(0);
-        let visible = if island.get_open() {
-            (px(420.0), px(island.get_full()))
-        } else if linger > 0 {
-            shape
-        } else {
-            (px(520.0), px(39.0))
-        };
-        if visible != shape {
-            shape = visible;
-            desktop::clip("Island", width, shape.0, shape.1, px(if island.get_open() { 28.0 } else { 19.0 }));
+        // Click-through only once it has finished closing: it slows drawing down
+        let closed = !island.get_open() && started.get().elapsed() > Duration::from_millis(400);
+        // Only call into Windows when the answer changes
+        // (checked again once a second, in case Windows reset the window)
+        let key = (closed, started.get().elapsed().as_secs());
+        if through != Some(key) {
+            through = Some(key);
+            desktop::click_through("Island", closed);
         }
     });
 
@@ -331,7 +356,13 @@ fn main() -> Result<(), slint::PlatformError> {
     let mut shown = Vec::new();
     let mut focused = String::new();
     let (mut covered, mut bar_up, mut dock_up) = (false, true, true);
+    let mut bar_at = (0, 0);
+    let mut dock_at = (0, 0, 0, 0);
+    let mixer_elsewhere = screens::setup(&island, &dock);
     let mut tick = move || {
+        if moving.get().elapsed() < Duration::from_millis(450) {
+            return;
+        }
         let (Some(bar), Some(dock)) = (bar_weak.upgrade(), dock_weak.upgrade()) else { return };
 
         // Status text
@@ -341,7 +372,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
         // Pinned apps first, then other running apps
         let pinned = pins::list();
-        let running = apps::running();
+        let running = apps::cached();
         let mut now: Vec<(String, Option<apps::Window>)> = pinned
             .iter()
             .map(|p| (p.clone(), running.iter().find(|(r, _)| r.eq_ignore_ascii_case(p)).map(|(_, w)| *w)))
@@ -380,11 +411,11 @@ fn main() -> Result<(), slint::PlatformError> {
         *items.borrow_mut() = now;
 
         // Hide while a window is maximized or fullscreen; show when the mouse touches the edge
-        let scale = bar.window().scale_factor();
+        let scale = dock.window().scale_factor();
         let px = |v: f32| (v * scale) as i32;
-        let (screen, work_bottom) = win::screen();
-        let (height, tall, width) = (px(32.0), px(64.0), px(count as f32 * 52.0 + 77.0));
-        let full = apps::screen_height();
+        let (left, top, screen, full_height, work_bottom) = win::monitor();
+        let (height, tall, width) = (px(32.0), px(64.0), px(count as f32 * 52.0 + 129.0));
+        let full = top + full_height;
         let dock_y = work_bottom - tall - px(8.0);
         let (x, y) = apps::cursor();
         if let Some((title, is_covered)) = apps::foreground() {
@@ -405,15 +436,18 @@ fn main() -> Result<(), slint::PlatformError> {
             bar.set_active(if title.is_empty() { "Desktop".into() } else { title.into() });
         }
         bar_up = !covered || y <= 1 || (bar_up && y < height);
-        let over_dock = x >= (screen - width) / 2 && x <= (screen + width) / 2;
+        let over_dock = x >= left + (screen - width) / 2 && x <= left + (screen + width) / 2;
         dock_up = !covered || (over_dock && (y >= full - 2 || (dock_up && y >= dock_y)));
 
-        bar.window().set_size(PhysicalSize::new(screen as u32, height as u32));
-        bar.window().set_position(PhysicalPosition::new(0, -height * 4));
+        if bar_at != (screen, height) {
+            bar_at = (screen, height);
+            bar.window().set_size(PhysicalSize::new(screen as u32, height as u32));
+            bar.window().set_position(PhysicalPosition::new(0, -height * 4));
+        }
         shared.set(covered);
         if let Some(island) = island_weak.upgrade() {
             // The mixer list is only filled while it is on screen
-            if island.get_open() && island.get_view() == 5 {
+            if (island.get_open() && island.get_view() == 5) || mixer_elsewhere() {
                 if rows.borrow().is_empty() {
                     use slint::Model;
                     *rows.borrow_mut() = mixer::sessions().into_iter().take(6).collect();
@@ -433,10 +467,14 @@ fn main() -> Result<(), slint::PlatformError> {
             dock.set_back(island.get_back());
             dock.set_accent(island.get_accent());
             dock.set_fore(island.get_fore());
-            desktop::raise("Island");
+            island.set_charging(win::charging());
         }
-        dock.window().set_size(PhysicalSize::new(width as u32, tall as u32));
-        dock.window().set_position(PhysicalPosition::new((screen - width) / 2, if dock_up { dock_y } else { full }));
+        let next = (width, tall, left + (screen - width) / 2, if dock_up { dock_y } else { full });
+        if dock_at != next {
+            dock_at = next;
+            dock.window().set_size(PhysicalSize::new(next.0 as u32, next.1 as u32));
+            dock.window().set_position(PhysicalPosition::new(next.2, next.3));
+        }
     };
 
     let before = system::taskbar_state();
