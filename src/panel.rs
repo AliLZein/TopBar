@@ -127,6 +127,20 @@ fn rows_model(items: Vec<Row>) -> ModelRc<Row> {
     ModelRc::from(Rc::new(VecModel::from(items)))
 }
 
+fn set_status(island: &Island, text: &str, busy: bool) {
+    island.set_status_text(text.into());
+    island.set_busy(busy);
+}
+
+fn clear_status_later(weak: slint::Weak<Island>, ms: u64) {
+    slint::Timer::single_shot(Duration::from_millis(ms), move || {
+        if let Some(island) = weak.upgrade() {
+            island.set_busy(false);
+            island.set_status_text("".into());
+        }
+    });
+}
+
 fn themes() -> Vec<Theme> {
     let Ok(text) = std::fs::read_to_string(file("topbar_themes.txt")) else {
         return [
@@ -244,28 +258,37 @@ pub fn setup(island: &Island) {
         }
     });
 
-    // Listing runs on its own thread, skips redundant UI swaps and TTL-expired scans
+    // Listing runs on its own thread, ALWAYS replaces the old tab's rows so Wi-Fi never leaks into Bluetooth
     let weak = island.as_weak();
     island.on_select(move |view| {
         let Some(island) = weak.upgrade() else { return };
         island.set_view(view);
         if view != 1 && view != 2 {
+            island.set_busy(false);
+            island.set_status_text("".into());
             return;
         }
         let slot = view as usize - 1;
         let (cached_rows, fresh) = CACHE.with_borrow(|cache| {
             let entry = &cache[slot];
-            let fresh = entry
-                .updated_at
-                .is_some_and(|t| t.elapsed() < SCAN_TTL);
+            let fresh = entry.updated_at.is_some_and(|t| t.elapsed() < SCAN_TTL);
             (entry.rows.clone(), fresh)
         });
-        if !cached_rows.is_empty() {
-            island.set_items(rows_model(cached_rows));
-        }
+
+        // Always swap the model immediately (even if empty) so Wi-Fi items never show on Bluetooth!
+        island.set_items(rows_model(cached_rows));
         if fresh {
+            island.set_busy(false);
+            island.set_status_text("".into());
             return;
         }
+
+        let label = if view == 1 {
+            "Searching Wi-Fi..."
+        } else {
+            "Searching Bluetooth..."
+        };
+        set_status(&island, label, true);
 
         let weak = weak.clone();
         std::thread::spawn(move || {
@@ -284,8 +307,12 @@ pub fn setup(island: &Island) {
                     entry.updated_at = Some(Instant::now());
                     changed
                 });
-                if changed && island.get_view() == view {
-                    island.set_items(rows_model(found));
+                if island.get_view() == view {
+                    if changed || island.get_items().row_count() == 0 {
+                        island.set_items(rows_model(found));
+                    }
+                    set_status(&island, "Updated", false);
+                    clear_status_later(island.as_weak(), 900);
                 }
             });
         });
@@ -293,6 +320,15 @@ pub fn setup(island: &Island) {
 
     let weak = island.as_weak();
     island.on_radio(move |view, on| {
+        if let Some(island) = weak.upgrade() {
+            let name = if view == 1 { "Wi-Fi" } else { "Bluetooth" };
+            let msg = if on {
+                format!("Turning {name} on...")
+            } else {
+                format!("Turning {name} off...")
+            };
+            set_status(&island, &msg, true);
+        }
         let weak = weak.clone();
         std::thread::spawn(move || {
             switch(view, on);
@@ -306,7 +342,16 @@ pub fn setup(island: &Island) {
         });
     });
 
-    island.on_act(|view, name, connected| {
+    let act_weak = island.as_weak();
+    island.on_act(move |view, name, connected| {
+        if name == "__open_app__" {
+            crate::win::open(if view == 1 {
+                "ms-availablenetworks:"
+            } else {
+                "ms-actioncenter:controlcenter/bluetooth"
+            });
+            return;
+        }
         if view != 1 || name.is_empty() {
             crate::win::open(if view == 1 {
                 "ms-availablenetworks:"
@@ -314,19 +359,44 @@ pub fn setup(island: &Island) {
                 "ms-actioncenter:controlcenter/bluetooth"
             });
         } else if connected {
-            std::thread::spawn(|| {
+            if let Some(island) = act_weak.upgrade() {
+                set_status(&island, "Disconnecting...", true);
+            }
+            let weak = act_weak.clone();
+            std::thread::spawn(move || {
                 run("netsh", &["wlan", "disconnect"]);
+                CACHE.with_borrow_mut(|cache| cache[0].updated_at = None);
+                let _ = weak.upgrade_in_event_loop(|island| {
+                    set_status(&island, "Disconnected", false);
+                    clear_status_later(island.as_weak(), 1200);
+                    island.invoke_select(1);
+                });
             });
         } else {
-            let name = format!("name={name}");
+            let ssid = name.to_string();
+            if let Some(island) = act_weak.upgrade() {
+                set_status(&island, &format!("Connecting to {ssid}..."), true);
+            }
+            let arg = format!("name={ssid}");
+            let weak = act_weak.clone();
             std::thread::spawn(move || {
                 let done = Command::new("netsh")
-                    .args(["wlan", "connect", &name])
+                    .args(["wlan", "connect", &arg])
                     .creation_flags(0x0800_0000)
                     .status();
-                if !done.is_ok_and(|s| s.success()) {
-                    crate::win::open("ms-availablenetworks:");
-                }
+                let ok = done.is_ok_and(|s| s.success());
+                CACHE.with_borrow_mut(|cache| cache[0].updated_at = None);
+                let _ = weak.upgrade_in_event_loop(move |island| {
+                    if ok {
+                        set_status(&island, &format!("Connected to {ssid}"), false);
+                        clear_status_later(island.as_weak(), 1500);
+                        island.invoke_select(1);
+                    } else {
+                        set_status(&island, "Opening Wi-Fi settings...", false);
+                        clear_status_later(island.as_weak(), 1500);
+                        crate::win::open("ms-availablenetworks:");
+                    }
+                });
             });
         }
     });
@@ -336,10 +406,13 @@ pub fn setup(island: &Island) {
     island.on_theme(move |i| {
         if let (Some(island), Some(theme)) = (weak.upgrade(), all.borrow().get(i as usize)) {
             let c = theme.1;
+            let theme_name = theme.0.clone();
             *current.borrow_mut() = c;
             *dirty_theme_cb.borrow_mut() = false;
             island.set_chosen(i);
             apply_ui(&island, c);
+            set_status(&island, &format!("Theme: {theme_name}"), false);
+            clear_status_later(island.as_weak(), 900);
             std::thread::spawn(move || store_theme(c));
         }
     });
@@ -364,10 +437,13 @@ pub fn setup(island: &Island) {
             let number = (1..)
                 .find(|n| !all.iter().any(|t| t.0 == format!("Mine {n}")))
                 .unwrap_or(1);
-            all.push((format!("Mine {number}"), *current.borrow()));
+            let name = format!("Mine {number}");
+            all.push((name.clone(), *current.borrow()));
             let snapshot = all.clone();
             island.set_chosen(all.len() as i32 - 1);
             names(&island, &all);
+            set_status(&island, &format!("Saved {name}"), false);
+            clear_status_later(island.as_weak(), 1200);
             std::thread::spawn(move || store_themes(&snapshot));
         }
     });
@@ -382,6 +458,8 @@ pub fn setup(island: &Island) {
             let snapshot = all.clone();
             island.set_chosen(-1);
             names(&island, &all);
+            set_status(&island, "Removed theme", false);
+            clear_status_later(island.as_weak(), 1200);
             std::thread::spawn(move || store_themes(&snapshot));
         }
     });
